@@ -241,7 +241,7 @@ To create and push a new repository after cloning or copying this folder:
 git init -b main
 git add .
 git commit -m "Initial commit"
-git remote add origin https://github.com/RedemptionMHA/<repository-name>.git
+git remote add origin https://github.com/RedemptionMHA/Werewolf-rs.git
 git push -u origin main
 ```
 
