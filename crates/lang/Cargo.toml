@@ -1,0 +1,12 @@
+[package]
+name = "lang"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+quick-xml = { workspace = true }
+thiserror = { workspace = true }
+
+[build-dependencies]
+quick-xml = { workspace = true }

@@ -1,0 +1,16 @@
+[package]
+name = "engine"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+balance = { path = "../balance" }
+lang = { path = "../lang" }
+telegram = { path = "../telegram" }
+serde = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

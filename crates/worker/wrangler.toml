@@ -1,0 +1,22 @@
+name = "werewolf-bot"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-01-01"
+
+[build]
+command = "worker-build --release"
+
+[assets]
+directory = "../../data/languages"
+binding = "ASSETS"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "CHAT_ROOM"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoom"]
+
+[vars]
+MAX_SENDS_PER_RUN = "20"

@@ -1,0 +1,13 @@
+/target
+**/target
+*.log
+crates/worker/build
+.wrangler
+**/.wrangler
+.dev.vars
+**/.dev.vars
+.dev.vars.*
+.env
+.env.*
+node_modules
+.DS_Store

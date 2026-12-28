@@ -1,0 +1,10 @@
+[package]
+name = "balance"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+chrono = { workspace = true }
+rand = { workspace = true }
