@@ -233,18 +233,6 @@ The core dependency direction is `balance → domain`, `lang` independent, `prot
 - Admin-only commands and config callbacks check group admin status.
 - Game state and group settings are stored per chat in Durable Object storage.
 
-## GitHub Repository
-
-To create and push a new repository after cloning or copying this folder:
-
-```bash
-git init -b main
-git add .
-git commit -m "Initial commit"
-git remote add origin https://github.com/RedemptionMHA/Werewolf-rs.git
-git push -u origin main
-```
-
 ## License
 
 GPL-3.0-only. See [LICENSE.md](LICENSE.md). This project is a Rust rewrite of the original **Werewolf for Telegram** bot.
