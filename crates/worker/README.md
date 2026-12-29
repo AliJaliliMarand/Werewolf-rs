@@ -98,7 +98,13 @@ is `GET /` or `GET /health`.
 
 ## Behaviour notes
 
-- Updates are deduplicated per chat by `update_id`.
+- Updates are deduplicated per chat by exact `update_id` membership in a bounded
+  window of the 512 highest accepted update IDs. This accepts a previously unseen
+  late update even when a higher ID was already handled, while rejecting
+  duplicates still inside the window. IDs at or below the retired floor are
+  rejected. Updates accepted out of order are still applied in the order they
+  reach that chat's Durable Object; this change prevents silent loss but does
+  not provide chronological reordering of game actions.
 - `getChatMember` is called only for admin-gated group `/config`, `/setgif`,
   `/cleargif`, `/gifs`, `/media`, `/forcestart`, and `/extend` commands and for
   `/config` callback actions, so admin-only behaviour is enforced even after a
@@ -115,3 +121,21 @@ is `GET /` or `GET /health`.
 - Outbox delivery is at-least-once: state is persisted before network calls,
   and a crash after a Telegram send but before the next save may resend that
   message on retry.
+
+### Update ordering and deduplication
+
+Telegram webhook requests may be handled concurrently. The room therefore no
+longer treats the largest update ID seen as proof that every lower ID has
+already been processed. It remembers the most recent 512 accepted IDs and
+accepts unseen IDs within that retained range, including late arrivals. Exact
+retries are rejected. Once an ID falls below the retired floor, it is treated
+as too old and rejected so the deduplication state remains bounded.
+
+This is deliberately a bounded, per-chat mitigation. The Durable Object still
+applies accepted events in arrival order, not sorted by `update_id`; a delayed
+event can therefore be applied after a newer event. Strict chronological
+reordering would require a durable reorder buffer/dispatcher and a defined
+wait policy for missing updates. During upgrade, the previous `last_update_id`
+is migrated as a conservative floor because the old stored state does not
+contain the individual IDs needed to safely distinguish historical duplicates
+from late first-time deliveries.

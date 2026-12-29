@@ -4,8 +4,12 @@ use engine::{
     MessageEvent,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use telegram::{InlineKeyboardMarkup, Update};
+
+/// Number of highest-valued per-chat update IDs retained for exact deduplication.
+/// Older IDs are rejected using `retired_update_id_floor`.
+const PROCESSED_UPDATE_ID_WINDOW: usize = 512;
 
 /// Engine input forwarded from the webhook Worker to the chat Durable Object.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -346,25 +350,33 @@ pub struct RoomData {
     /// The game deadline requested by the engine (`Effect::SetAlarm`).
     #[serde(default)]
     pub game_alarm: Option<i64>,
-    /// Last Telegram update id processed for this chat.
+    /// Highest Telegram update id accepted for this chat. Kept for backwards
+    /// compatibility and as a diagnostic high-water mark; it is not, by
+    /// itself, used to reject lower IDs because webhook deliveries can race.
     #[serde(default)]
     pub last_update_id: Option<i64>,
+    /// Exact deduplication set for the most recent accepted update IDs. Keeping
+    /// this bounded allows a previously unseen late update to be accepted.
+    #[serde(default)]
+    pub processed_update_ids: BTreeSet<i64>,
+    /// IDs at or below this floor have fallen outside the retained dedupe
+    /// window (or were covered by the pre-upgrade high-water mark).
+    #[serde(default)]
+    pub retired_update_id_floor: Option<i64>,
 }
 
 impl RoomData {
     /// Apply one webhook event through the engine. Returns `false` for a
-    /// duplicate Telegram update (but leaves the room unchanged for retry
-    /// draining). Persisted settings are threaded into the engine so `/config`
-    /// mutations and new games use the same stored state.
+    /// duplicate or too-old Telegram update (but leaves the room unchanged for
+    /// retry draining). A bounded set, rather than a strict high-water check,
+    /// allows unseen late updates to be accepted without replaying IDs that
+    /// are still in the deduplication window. Persisted settings are threaded
+    /// into the engine so `/config` mutations and new games use the same state.
     pub fn process_chat_event(&mut self, engine: &Engine, event: ChatEvent, now: i64) -> bool {
         let update_id = event.update_id();
-        if self.last_update_id.is_some_and(|last| update_id <= last) {
+        if !self.accept_update_id(update_id) {
             return false;
         }
-        self.last_update_id = Some(
-            self.last_update_id
-                .map_or(update_id, |last| last.max(update_id)),
-        );
         let mut slot = self.game.take();
         let effects = engine.handle_with_settings(
             &mut slot,
@@ -374,6 +386,43 @@ impl RoomData {
         );
         self.game = slot;
         self.apply_effects(&effects);
+        true
+    }
+
+    /// Record an update ID exactly once while retaining a bounded window.
+    ///
+    /// Older persisted RoomData documents only contain `last_update_id`. On
+    /// the first event after upgrade, that old high-water mark becomes a
+    /// conservative floor: IDs at or below it cannot safely be distinguished
+    /// from events already processed by the old implementation.
+    fn accept_update_id(&mut self, update_id: i64) -> bool {
+        if self.processed_update_ids.is_empty() && self.retired_update_id_floor.is_none() {
+            self.retired_update_id_floor = self.last_update_id;
+        }
+
+        if self
+            .retired_update_id_floor
+            .is_some_and(|floor| update_id <= floor)
+            || self.processed_update_ids.contains(&update_id)
+        {
+            return false;
+        }
+
+        self.processed_update_ids.insert(update_id);
+        self.last_update_id = Some(
+            self.last_update_id
+                .map_or(update_id, |last| last.max(update_id)),
+        );
+
+        while self.processed_update_ids.len() > PROCESSED_UPDATE_ID_WINDOW {
+            if let Some(retired_id) = self.processed_update_ids.pop_first() {
+                self.retired_update_id_floor = Some(
+                    self.retired_update_id_floor
+                        .map_or(retired_id, |floor| floor.max(retired_id)),
+                );
+            }
+        }
+
         true
     }
 
@@ -466,4 +515,62 @@ impl RoomData {
 fn backoff_seconds(failures: u32) -> i64 {
     let exponent = failures.saturating_sub(1).min(6);
     1_i64 << exponent
+}
+
+#[cfg(test)]
+mod update_id_tests {
+    use super::{PROCESSED_UPDATE_ID_WINDOW, RoomData};
+
+    #[test]
+    fn accepts_out_of_order_ids_but_rejects_replays() {
+        let mut room = RoomData::default();
+
+        assert!(room.accept_update_id(702));
+        assert!(room.accept_update_id(701));
+        assert!(!room.accept_update_id(702));
+        assert!(!room.accept_update_id(701));
+        assert_eq!(room.last_update_id, Some(702));
+    }
+
+    #[test]
+    fn migrates_the_legacy_high_water_mark_conservatively() {
+        let mut room: RoomData = serde_json::from_str(r#"{"last_update_id":700}"#).unwrap();
+
+        // The old schema cannot tell which IDs <= 700 were already processed.
+        // Treating that range as retired avoids replaying historical commands.
+        assert!(!room.accept_update_id(700));
+        assert!(!room.accept_update_id(699));
+        assert!(room.accept_update_id(701));
+        assert!(room.accept_update_id(702));
+        assert!(!room.accept_update_id(701));
+    }
+
+    #[test]
+    fn keeps_the_deduplication_window_bounded() {
+        let mut room = RoomData::default();
+
+        for update_id in 1..=(PROCESSED_UPDATE_ID_WINDOW as i64 + 1) {
+            assert!(room.accept_update_id(update_id));
+        }
+
+        assert_eq!(room.processed_update_ids.len(), PROCESSED_UPDATE_ID_WINDOW);
+        assert_eq!(room.retired_update_id_floor, Some(1));
+        assert!(!room.accept_update_id(1));
+        assert!(!room.accept_update_id(2));
+        assert!(room.accept_update_id(PROCESSED_UPDATE_ID_WINDOW as i64 + 2));
+        assert!(room.processed_update_ids.len() <= PROCESSED_UPDATE_ID_WINDOW);
+    }
+
+    #[test]
+    fn persists_deduplication_window_across_room_reload() {
+        let mut room = RoomData::default();
+        assert!(room.accept_update_id(702));
+        assert!(room.accept_update_id(701));
+
+        let encoded = serde_json::to_string(&room).unwrap();
+        let mut restored: RoomData = serde_json::from_str(&encoded).unwrap();
+
+        assert!(!restored.accept_update_id(701));
+        assert!(restored.accept_update_id(700));
+    }
 }
