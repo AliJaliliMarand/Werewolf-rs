@@ -104,6 +104,19 @@ curl https://<your-worker-subdomain>.workers.dev/health
 
 A successful health check returns HTTP `200`.
 
+### Automated deployment with GitHub Actions
+
+The workflow at `.github/workflows/deploy.yml` deploys the Worker automatically on pushes to `main` that change Rust, Worker, or language-asset files. It can also be run manually from the GitHub **Actions** tab with **Run workflow**.
+
+Add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Purpose |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with permission to edit Workers scripts (the **Edit Cloudflare Workers** token template is sufficient). |
+| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID, shown on the Workers & Pages dashboard or with `wrangler whoami`. |
+
+The existing Worker secrets `TELEGRAM_BOT_TOKEN` and `WEBHOOK_SECRET` stay stored in Cloudflare and are preserved across deployments; they do not need to be added to GitHub. The workflow installs the Rust Wasm target and `worker-build`, then runs `wrangler deploy` from `crates/worker`.
+
 ### 4. Register the Telegram webhook
 
 Replace the placeholders below with your bot token, deployed Worker URL, and webhook secret:
