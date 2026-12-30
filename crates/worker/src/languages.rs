@@ -62,11 +62,6 @@ async fn load_locale(env: &Env, language: &str) -> Result<lang::Locale, String> 
         .map_err(|error| error.to_string())
 }
 
-    let mut rng = |_| 0;
-    catalog
-        .load_locale(language, false, &mut rng)
-        .map_err(|error| error.to_string())
-}
 
 async fn load_language_file(env: &Env, file_name: &str) -> Result<Arc<LanguageFile>, String> {
     if let Some(cached) = LANGUAGE_CACHE.with(|cache| cache.borrow().get(file_name).cloned()) {
