@@ -1130,22 +1130,36 @@ pub(crate) fn handle_vote(
         me.choice = -1;
     }
 
-    if qtype == QuestionType::Lover1 && player.role == Role::Cupid {
+        if qtype == QuestionType::Lover1 && player.role == Role::Cupid {
+        // Reject invalid or stale selections.
+        if target_id == event.user_id || target.is_dead {
+            if let Some(me) = game.player_mut(event.user_id) {
+                me.choice = 0;
+            }
+            engine.answer(&mut effects, &event.callback_id, None, false);
+            return effects;
+        }
+
         if let Some(me) = game.player_mut(event.user_id) {
             me.first_lover = Some(target_id);
             me.choice = 0;
         }
-        if let Some(loved) = game.player_mut(target_id) {
-            loved.in_love = true;
-        }
+
+        // The first lover is provisional until the second one is selected.
         let options: Vec<(String, VoteChoice)> = game
             .players
             .iter()
-            .filter(|p| !p.is_dead && p.id != target_id)
+            .filter(|p| {
+                !p.is_dead
+                    && p.id != target_id
+                    && p.id != event.user_id
+            })
             .map(|p| (p.name.clone(), VoteChoice::Player(p.id)))
             .collect();
+
         let text = engine.say(game, "AskCupid2", &[]);
         let skip = engine.say(game, "Skip", &[]);
+
         let second_choice_menu = send_menu(
             game,
             event.user_id,
@@ -1155,8 +1169,14 @@ pub(crate) fn handle_vote(
             false,
             &skip,
         );
+
         let accepted = engine.say(game, "ChoiceAccepted", &[]);
-        engine.accept_choice(&mut effects, event, format!("{accepted} - {}", target.name));
+        engine.accept_choice(
+            &mut effects,
+            event,
+            format!("{accepted} - {}", target.name),
+        );
+
         effects.extend(second_choice_menu);
         return effects;
     }
@@ -1166,14 +1186,57 @@ pub(crate) fn handle_vote(
             engine.answer(&mut effects, &event.callback_id, None, false);
             return effects;
         };
-        if let Some(first) = game.player_mut(first_id) {
-            first.in_love = true;
-            first.lover_id = Some(target_id);
+
+        // The first selected player must still be alive.
+        let Some(first) = game
+            .player(first_id)
+            .filter(|p| !p.is_dead)
+            .cloned()
+        else {
+            if let Some(me) = game.player_mut(event.user_id) {
+                me.choice = -1;
+                me.first_lover = None;
+                me.current_question = None;
+            }
+
+            engine.answer(&mut effects, &event.callback_id, None, false);
+            maybe_auto_advance(engine, game, now, &mut effects);
+            return effects;
+        };
+
+        // Both lovers must be distinct, alive players other than Cupid.
+        if target_id == first_id
+            || target_id == event.user_id
+            || target.is_dead
+        {
+            if let Some(me) = game.player_mut(event.user_id) {
+                me.choice = 0;
+            }
+
+            engine.answer(&mut effects, &event.callback_id, None, false);
+            return effects;
         }
-        if let Some(second) = game.player_mut(target_id) {
-            second.in_love = true;
-            second.lover_id = Some(first_id);
+
+        // Establish the relationship in both directions.
+        if let Some(first_mut) = game.player_mut(first_id) {
+            first_mut.in_love = true;
+            first_mut.lover_id = Some(target_id);
         }
+
+        if let Some(second_mut) = game.player_mut(target_id) {
+            second_mut.in_love = true;
+            second_mut.lover_id = Some(first_id);
+        }
+
+        // Notify each lover privately, mentioning the other person's name.
+        let first_message =
+            engine.say(game, "CupidChosen", &[&target.name]);
+        effects.push(Effect::send(first_id, first_message));
+
+        let second_message =
+            engine.say(game, "CupidChosen", &[&first.name]);
+        effects.push(Effect::send(target_id, second_message));
+
         if let Some(me) = game.player_mut(event.user_id) {
             me.choice = -1;
         }
