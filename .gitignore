@@ -11,3 +11,21 @@ crates/worker/build
 .env.*
 node_modules
 .DS_Store
+
+# Docker — all Docker-related files
+Dockerfile
+Dockerfile.*
+*.dockerfile
+.dockerignore
+docker-compose.yml
+docker-compose.yaml
+docker-compose.*.yml
+docker-compose.*.yaml
+compose.yml
+compose.yaml
+compose.*.yml
+compose.*.yaml
+.docker/
+docker-compose.override.yml
+out/
+Makefile
